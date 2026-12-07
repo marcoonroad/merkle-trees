@@ -1,4 +1,14 @@
-/* helper library for test suite */
+/* helper library for test suite
+
+   TERMUX PORT NOTE:
+   The upstream project relies on `nocrypto` (hashing + CSPRNG) and `core_bench`,
+   neither of which can be compiled in this Termux environment (opam's build
+   sandbox fails on `nocrypto`'s `unix.cmxs` dynlink and on `core_unix`).
+   This file is a minimal port that keeps the same public interface
+   (`IHash`, `IPRNG`, `MerkleTree`) using:
+     - `digestif` (pure OCaml, already available via opam) for SHA-256 / Blake2B
+     - stdlib `Random`/`Bytes` for the test PRNG
+ */
 
 module type IHash = {
   let name: string;
@@ -8,17 +18,16 @@ module type IHash = {
 module SHA256: IHash = {
   let name = "SHA256";
   let digest = message => {
-    message
-    |> Cstruct.of_string
-    |> Nocrypto.Hash.SHA256.digest
-    |> Cstruct.to_string;
+    let t = Digestif.SHA256.digest_string(message);
+    Digestif.SHA256.to_raw_string(t);
   };
 };
 
 module Blake2B: IHash = {
   let name = "Blake2B";
   let digest = message => {
-    message |> Digestif.BLAKE2B.digest_string |> Digestif.BLAKE2B.to_raw_string;
+    let t = Digestif.BLAKE2B.digest_string(message);
+    Digestif.BLAKE2B.to_raw_string(t);
   };
 };
 
@@ -30,12 +39,19 @@ module type IPRNG = {
 };
 
 module PRNG: IPRNG = {
-  let __min_random = Z.of_string_base(2, "1" ++ String.make(255, '0'));
-  let __max_random = Z.of_string_base(2, String.make(256, '1'));
-
+  /* 256 bits of randomness from stdlib Random (sufficient for the
+     determinism properties under test; not cryptographic) */
   let random_256_bits = () => {
-    let number = Nocrypto.Rng.Z.gen_r(__min_random, __max_random);
-    Cstruct.to_string(Nocrypto.Numeric.Z.to_cstruct_be(number));
+    let rec fill = (b, i) =>
+      if (i < 32) {
+        Bytes.set(b, i, Char.chr(Random.int(256)));
+        fill(b, i + 1);
+      } else {
+        ();
+      };
+    let b = Bytes.create(32);
+    fill(b, 0);
+    Bytes.to_string(b);
   };
 
   let rec random_different_256_bits = random => {
@@ -48,7 +64,7 @@ module PRNG: IPRNG = {
   };
 
   let random_int = limit => {
-    Nocrypto.Rng.Int.gen(limit);
+    Random.int(limit);
   };
 
   let __random = _ => {
@@ -61,5 +77,3 @@ module PRNG: IPRNG = {
 };
 
 module MerkleTree = MerkleTrees.Make(SHA256);
-
-Nocrypto_entropy_unix.initialize();

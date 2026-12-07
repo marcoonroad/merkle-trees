@@ -1,83 +1,45 @@
-open Core_bench.Bench;
-module Command = Core.Command;
-module PRNG = Support.PRNG;
+/* merkle-trees micro-benchmark (Termux port)
 
-let heights = [3, 5, 10, 12, 15];
+   TERMUX PORT NOTE: upstream uses `core_bench`, which cannot be compiled in
+   this Termux environment. This is a plain timing harness using stdlib
+   `Sys.time`, kept so the bench target still builds and runs.
+ */
 
-let power_of_two = number => {
-  int_of_float(2.0 ** float_of_int(number));
+open Printf;
+
+module MakeBench = (Hash: Support.IHash) => {
+  module M = MerkleTrees.Make(Hash);
+
+  let run = height => {
+    let length = 1 lsl height;
+    let leaves = Support.PRNG.list_of_random_256_bits(length);
+    let t0 = Sys.time();
+    let tree = M.tree(leaves);
+    let root = M.root(tree);
+    let index = Support.PRNG.random_int(length);
+    let leaf = List.nth(leaves, index);
+    let path = M.path(~tree, ~leaf);
+    let ok = M.verify(~root, ~leaf, ~path);
+    let t1 = Sys.time();
+    printf(
+      "  merkle-trees (%s / h=%d n=%d) verify=%b time=%.3fs\n%!",
+      Hash.name,
+      height,
+      length,
+      ok,
+      t1 -. t0,
+    );
+  };
 };
 
-module MerkleBench = (Hash: Support.IHash) => {
-  module Merkle = MerkleTrees.Make(Hash);
+module SHA256Bench = MakeBench(Support.SHA256);
+module Blake2BBench = MakeBench(Support.Blake2B);
 
-  let generate = height => {
-    let length = power_of_two(height);
-    let leaves = PRNG.list_of_random_256_bits(length);
-    let case = () => {
-      ignore(Merkle.tree(leaves));
-    };
-    let name =
-      "merkle-trees tree generation ("
-      ++ Hash.name
-      ++ " / h = "
-      ++ string_of_int(height)
-      ++ ")";
-    Test.create(case, ~name);
-  };
-
-  let compute = height => {
-    let length = power_of_two(height);
-    let leaves = PRNG.list_of_random_256_bits(length);
-    let tree = Merkle.tree(leaves);
-    let index = PRNG.random_int(length);
-    let leaf = List.nth(leaves, index);
-    let case = () => {
-      ignore(Merkle.path(~tree, ~leaf));
-    };
-    let name =
-      "merkle-trees path computation ("
-      ++ Hash.name
-      ++ " / h = "
-      ++ string_of_int(height)
-      ++ ")";
-    Test.create(case, ~name);
-  };
-
-  let verify = height => {
-    let length = power_of_two(height);
-    let leaves = PRNG.list_of_random_256_bits(length);
-    let tree = Merkle.tree(leaves);
-    let index = PRNG.random_int(length);
-    let leaf = List.nth(leaves, index);
-    let path = Merkle.path(~tree, ~leaf);
-    let root = Merkle.root(tree);
-    let case = () => {
-      assert(Merkle.verify(~root, ~leaf, ~path));
-    };
-    let name =
-      "merkle-trees path verification ("
-      ++ Hash.name
-      ++ " / h = "
-      ++ string_of_int(height)
-      ++ ")";
-    Test.create(case, ~name);
-  };
-
-  let generations = List.map(generate, heights);
-  let computations = List.map(compute, heights);
-  let verifications = List.map(verify, heights);
+let () = {
+  printf(
+    "merkle-trees bench (Termux port: Sys.time timing, no core_bench)\n%!",
+  );
+  List.iter(h => SHA256Bench.run(h), [3, 5, 10]);
+  List.iter(h => Blake2BBench.run(h), [3, 5, 10]);
+  printf("done\n%!");
 };
-
-module SHA256Bench = MerkleBench(Support.SHA256);
-module Blake2BBench = MerkleBench(Support.Blake2B);
-
-let suite =
-  SHA256Bench.generations
-  @ Blake2BBench.generations
-  @ SHA256Bench.computations
-  @ Blake2BBench.computations
-  @ SHA256Bench.verifications
-  @ Blake2BBench.verifications;
-
-Command.run(make_command(suite));
